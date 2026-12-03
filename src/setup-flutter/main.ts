@@ -37,10 +37,12 @@ async function run() {
 		core.addPath(path.join(flutterSdkPath, "bin", "cache", "dart-sdk", "bin"));
 		core.setOutput("flutter-sdk", flutterSdkPath);
 
-		const flutterBin = getFlutterBin(flutterSdkPath);
-		await exec.exec(flutterBin, ["config", "--no-analytics"]);
+		// Quote the executable path for @actions/exec's `argStringToArray` (only escape `"`
+		// because `argStringToArray` doubles `\\` inside quotes, which breaks Windows paths).
+		const flutterCommand = `"${getFlutterBin(flutterSdkPath).replace(/"/g, "\\\"")}"`;
+		await exec.exec(flutterCommand, ["config", "--no-analytics"]);
 		if (runDoctor)
-			await exec.exec(flutterBin, ["doctor", "-v"]);
+			await exec.exec(flutterCommand, ["doctor", "-v"]);
 	} catch (error: unknown) {
 		const errorMessage = error instanceof Error
 			? error.message

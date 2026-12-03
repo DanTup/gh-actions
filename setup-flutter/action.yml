@@ -22,5 +22,3 @@ outputs:
 runs:
   using: 'node24'
   main: '../out/setup-flutter/index.js'
-  post: '../out/setup-flutter-post/index.js'
-  post-if: success()

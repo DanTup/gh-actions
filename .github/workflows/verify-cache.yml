@@ -3,7 +3,7 @@ name: Verify Cache
 # Reusable two-stage workflow that verifies both cache population and cache restoration
 # on a given OS:
 #   1. `cache-miss-save`: installs Flutter with `cache: true` (populating and saving the
-#      cache in its post step if not already present).
+#      cache if not already present).
 #   2. `cache-restore`: runs on a fresh runner (`needs: cache-miss-save`) to confirm the
 #      saved SDK restores cleanly and outputs `cache-hit == 'true'`.
 #

@@ -151,8 +151,17 @@ async function setupFromArchive(flutterChannel: string, useCache: boolean): Prom
 	fs.mkdirSync(cacheParentDir, { recursive: true });
 	await downloadAndExtractArchive(releases.base_url, release, flutterChannel, arch, cacheParentDir);
 
-	core.saveState("cache-key", cacheKey);
-	core.saveState("cache-path", cacheParentDir);
+	// Save immediately after extraction (before later workflow steps mutate the SDK)
+	// and treat save failures as warnings so cache races or read-only fork tokens never fail CI.
+	try {
+		core.info(`Saving Flutter SDK to cache (key: ${cacheKey}, path: ${cacheParentDir})...`);
+		const cacheId = await cache.saveCache([cacheParentDir], cacheKey);
+		if (cacheId !== -1)
+			core.info(`Saved Flutter SDK cache (id: ${cacheId}).`);
+	} catch (error: unknown) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		core.warning(`Failed to save Flutter SDK cache: ${errorMessage}`);
+	}
 
 	return flutterSdkPath;
 }

@@ -1,0 +1,61 @@
+name: Verify Cache
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      verify_hit:
+        required: true
+        type: boolean
+
+jobs:
+  cache-miss-save:
+    name: "cache miss/save (stable) / ${{ inputs.os }}"
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Flutter stable (cache enabled)
+        id: flutter
+        uses: "./setup-flutter"
+        with:
+          channel: stable
+          cache: true
+
+      - name: Print cache hit
+        run: echo "cache-hit=${{ steps.flutter.outputs.cache-hit }}"
+
+      - name: Print Dart version
+        run: dart --version
+
+      - name: Print Flutter version
+        run: flutter --version
+
+  cache-restore:
+    name: "cache restore (stable) / ${{ inputs.os }}"
+    needs: cache-miss-save
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Flutter stable (cache enabled)
+        id: flutter
+        uses: "./setup-flutter"
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verify cache hit
+        if: inputs.verify_hit && steps.flutter.outputs.cache-hit != 'true'
+        run: |
+          echo "Expected cache-hit=true, got '${{ steps.flutter.outputs.cache-hit }}'"
+          exit 1
+        shell: bash
+
+      - name: Print Dart version
+        run: dart --version
+
+      - name: Print Flutter version
+        run: flutter --version

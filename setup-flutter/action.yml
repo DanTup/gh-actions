@@ -11,9 +11,16 @@ inputs:
   doctor:
     description: "Whether to run 'flutter doctor -v' after setting up Flutter."
     default: "false"
+  cache:
+    description: "Whether to cache the Flutter SDK using GitHub Actions cache (archive source only)."
+    default: "false"
 outputs:
   flutter-sdk:
     description: "Path to the Flutter SDK folder."
+  cache-hit:
+    description: "'true' if the Flutter SDK was restored from cache, 'false' otherwise."
 runs:
   using: 'node24'
   main: '../out/setup-flutter/index.js'
+  post: '../out/setup-flutter-post/index.js'
+  post-if: success()

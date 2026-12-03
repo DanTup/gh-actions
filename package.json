@@ -8,10 +8,11 @@
 		"url": "https://github.com/DanTup/gh-actions.git"
 	},
 	"scripts": {
-		"build": "ncc build src/setup-dart/main.ts -o out/setup-dart && ncc build src/setup-flutter/main.ts -o out/setup-flutter",
+		"build": "ncc build src/setup-dart/main.ts -o out/setup-dart && ncc build src/setup-flutter/main.ts -o out/setup-flutter && ncc build src/setup-flutter/post.ts -o out/setup-flutter-post",
 		"lint": "eslint"
 	},
 	"dependencies": {
+		"@actions/cache": "^6.3.0",
 		"@actions/core": "^3.0.0",
 		"@actions/exec": "^3.0.0",
 		"@actions/tool-cache": "^4.0.0"

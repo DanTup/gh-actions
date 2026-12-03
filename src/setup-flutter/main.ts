@@ -1,3 +1,4 @@
+import * as cache from "@actions/cache";
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import * as tc from "@actions/tool-cache";
@@ -17,14 +18,10 @@ async function run() {
 		const flutterChannel = core.getInput("channel", { required: true }).trim();
 		const source = (core.getInput("source") || "archive").trim().toLowerCase();
 		const runDoctor = getOptionalBooleanInput("doctor", false);
+		const useCache = getOptionalBooleanInput("cache", false);
 
 		if (source !== "archive" && source !== "git")
 			throw new Error(`Invalid source "${source}". Expected "archive" or "git".`);
-
-		let tempFolder = fs.mkdtempSync(path.join(os.tmpdir(), "flutter-"));
-		// Resolve symlinks because the Dart analysis server will resolve them
-		// and sometimes give errors about types not matching across them.
-		tempFolder = fs.realpathSync.native(tempFolder);
 
 		let useGit = source === "git";
 		if (!useGit && (flutterChannel === "master" || flutterChannel === "main")) {
@@ -33,14 +30,14 @@ async function run() {
 		}
 
 		const flutterSdkPath = useGit
-			? await gitClone(flutterChannel, tempFolder)
-			: await downloadArchive(flutterChannel, tempFolder);
+			? await setupFromGit(flutterChannel, useCache)
+			: await setupFromArchive(flutterChannel, useCache);
 
 		core.addPath(path.join(flutterSdkPath, "bin"));
 		core.addPath(path.join(flutterSdkPath, "bin", "cache", "dart-sdk", "bin"));
 		core.setOutput("flutter-sdk", flutterSdkPath);
 
-		const flutterBin = path.join(flutterSdkPath, "bin", isWin ? "flutter.bat" : "flutter");
+		const flutterBin = getFlutterBin(flutterSdkPath);
 		await exec.exec(flutterBin, ["config", "--no-analytics"]);
 		if (runDoctor)
 			await exec.exec(flutterBin, ["doctor", "-v"]);
@@ -61,7 +58,23 @@ function getOptionalBooleanInput(name: string, defaultValue: boolean): boolean {
 	return core.getBooleanInput(name);
 }
 
-async function gitClone(flutterChannel: string, folder: string) {
+function getFlutterBin(flutterSdkPath: string): string {
+	return path.join(flutterSdkPath, "bin", isWin ? "flutter.bat" : "flutter");
+}
+
+function createTempInstallDir(): string {
+	const tempFolder = fs.mkdtempSync(path.join(os.tmpdir(), "flutter-"));
+	// Resolve symlinks because the Dart analysis server will resolve them
+	// and sometimes give errors about types not matching across them.
+	return fs.realpathSync.native(tempFolder);
+}
+
+async function setupFromGit(flutterChannel: string, useCache: boolean): Promise<string> {
+	if (useCache)
+		core.info("Skipping Flutter SDK cache for git source.");
+	core.setOutput("cache-hit", "false");
+
+	const folder = createTempInstallDir();
 	await exec.exec(
 		"git",
 		["clone", "--single-branch", "--branch", flutterChannel, flutterRepo],
@@ -71,7 +84,7 @@ async function gitClone(flutterChannel: string, folder: string) {
 	return path.join(folder, "flutter");
 }
 
-async function downloadArchive(flutterChannel: string, folder: string) {
+async function setupFromArchive(flutterChannel: string, useCache: boolean): Promise<string> {
 	const url = `https://storage.googleapis.com/flutter_infra_release/releases/releases_${dartOS}.json`;
 	let releases: FlutterReleaseJson;
 	try {
@@ -88,7 +101,70 @@ async function downloadArchive(flutterChannel: string, folder: string) {
 	if (!release)
 		throw new Error(`Unable to find release for hash ${hash} and arch ${arch}`);
 
-	const archiveUrl = `${releases.base_url}/${release.archive}`;
+	if (!useCache) {
+		core.setOutput("cache-hit", "false");
+		const folder = createTempInstallDir();
+		return downloadAndExtractArchive(releases.base_url, release, flutterChannel, arch, folder);
+	}
+
+	const toolCacheRoot = process.env.RUNNER_TOOL_CACHE || os.tmpdir();
+	fs.mkdirSync(toolCacheRoot, { recursive: true });
+	// Resolve symlinks on the cache root so cached paths stay canonical across runs.
+	const resolvedToolCacheRoot = fs.realpathSync.native(toolCacheRoot);
+	const cacheParentDir = path.join(
+		resolvedToolCacheRoot,
+		"flutter",
+		`${flutterChannel}-${release.version ?? release.hash}-${arch}`,
+	);
+	const flutterSdkPath = path.join(cacheParentDir, "flutter");
+	const flutterBin = getFlutterBin(flutterSdkPath);
+
+	const cacheAvailable = cache.isFeatureAvailable();
+	if (!cacheAvailable) {
+		core.info("Actions cache service is not available; skipping cache.");
+		core.setOutput("cache-hit", "false");
+		fs.mkdirSync(cacheParentDir, { recursive: true });
+		return downloadAndExtractArchive(releases.base_url, release, flutterChannel, arch, cacheParentDir);
+	}
+
+	const cacheKey = `flutter-${dartOS}-${flutterChannel}-${arch}-${release.hash}`;
+	let matchedKey: string | undefined;
+	try {
+		matchedKey = await cache.restoreCache([cacheParentDir], cacheKey);
+	} catch (error: unknown) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		core.warning(`Failed to restore Flutter SDK cache (falling back to download): ${errorMessage}`);
+	}
+
+	if (matchedKey && fs.existsSync(flutterBin)) {
+		core.info(`Restored Flutter ${release.version ?? flutterChannel} (${arch}) from cache (key: ${matchedKey}).`);
+		core.setOutput("cache-hit", "true");
+		return flutterSdkPath;
+	}
+
+	if (matchedKey) {
+		core.warning(`Restored cache key "${matchedKey}" did not contain ${flutterBin}; downloading fresh archive.`);
+		fs.rmSync(cacheParentDir, { recursive: true, force: true });
+	}
+
+	core.setOutput("cache-hit", "false");
+	fs.mkdirSync(cacheParentDir, { recursive: true });
+	await downloadAndExtractArchive(releases.base_url, release, flutterChannel, arch, cacheParentDir);
+
+	core.saveState("cache-key", cacheKey);
+	core.saveState("cache-path", cacheParentDir);
+
+	return flutterSdkPath;
+}
+
+async function downloadAndExtractArchive(
+	baseUrl: string,
+	release: FlutterReleaseEntry,
+	flutterChannel: string,
+	arch: string,
+	folder: string,
+): Promise<string> {
+	const archiveUrl = `${baseUrl}/${release.archive}`;
 	core.info(`Downloading Flutter ${release.version ?? flutterChannel} (${arch}) from ${archiveUrl}...`);
 	const archivePath = await tc.downloadTool(archiveUrl);
 	try {
@@ -105,15 +181,17 @@ async function downloadArchive(flutterChannel: string, folder: string) {
 	return path.join(folder, "flutter");
 }
 
+interface FlutterReleaseEntry {
+	hash: string;
+	version?: string;
+	dart_sdk_arch?: string;
+	archive: string;
+}
+
 interface FlutterReleaseJson {
 	base_url: string;
 	current_release: { [key: string]: string };
-	releases: Array<{
-		hash: string;
-		version?: string;
-		dart_sdk_arch?: string;
-		archive: string;
-	}>;
+	releases: FlutterReleaseEntry[];
 }
 
 void run();

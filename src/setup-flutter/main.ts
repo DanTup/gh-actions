@@ -47,8 +47,8 @@ async function run() {
 	} catch (error: unknown) {
 		const errorMessage = error instanceof Error
 			? error.message
-			: (typeof error === "object" && error !== null && "message" in error && typeof (error as { message: unknown }).message === "string")
-				? (error as { message: string }).message
+			: (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string")
+				? error.message
 				: "<unknown error>";
 		core.setFailed(errorMessage);
 	}

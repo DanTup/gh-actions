@@ -1,5 +1,15 @@
 name: Verify Cache
 
+# Reusable two-stage workflow that verifies both cache population and cache restoration
+# on a given OS:
+#   1. `cache-miss-save`: installs Flutter with `cache: true` (populating and saving the
+#      cache in its post step if not already present).
+#   2. `cache-restore`: runs on a fresh runner (`needs: cache-miss-save`) to confirm the
+#      saved SDK restores cleanly and outputs `cache-hit == 'true'`.
+#
+# `setup-dart` is intentionally omitted here so `dart --version` verifies the embedded
+# Dart SDK inside the cached Flutter installation.
+
 on:
   workflow_call:
     inputs:
@@ -47,6 +57,7 @@ jobs:
           channel: stable
           cache: true
 
+      # Skipped on fork PRs where GitHub Actions blocks writing caches in `cache-miss-save`.
       - name: Verify cache hit
         if: inputs.verify_hit && steps.flutter.outputs.cache-hit != 'true'
         run: |

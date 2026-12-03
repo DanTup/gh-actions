@@ -40,3 +40,21 @@ jobs:
 
       - name: Print Flutter version
         run: flutter --version
+
+  verify-cache-linux:
+    uses: ./.github/workflows/verify-cache.yml
+    with:
+      os: ubuntu-latest
+      verify_hit: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+  verify-cache-windows:
+    uses: ./.github/workflows/verify-cache.yml
+    with:
+      os: windows-latest
+      verify_hit: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+  verify-cache-macos:
+    uses: ./.github/workflows/verify-cache.yml
+    with:
+      os: macos-latest
+      verify_hit: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
